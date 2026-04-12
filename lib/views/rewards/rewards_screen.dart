@@ -1,10 +1,136 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
 
-class RewardsScreen extends StatelessWidget {
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../core/env.dart';
+import '../../core/student_session.dart';
+
+class RewardsScreen extends StatefulWidget {
   const RewardsScreen({super.key});
 
   @override
+  State<RewardsScreen> createState() => _RewardsScreenState();
+}
+
+class _RewardsScreenState extends State<RewardsScreen> with WidgetsBindingObserver {
+  List<Map<String, dynamic>> _rows = [];
+  bool _loading = true;
+  String? _error;
+  Timer? _poll;
+  DateTime? _lastLoadedAt;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _load();
+    _poll = Timer.periodic(const Duration(seconds: 8), (_) => _load(silent: true));
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _load();
+    }
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    final user = StudentSession.instance.user;
+    if (!Env.hasSupabaseConfig || user == null) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = !Env.hasSupabaseConfig
+              ? 'Supabase is not configured.'
+              : 'Sign in to see rewards.';
+          _rows = [];
+        });
+      }
+      return;
+    }
+
+    final studentRecordId = user.studentId?.trim();
+    if (studentRecordId == null || studentRecordId.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error =
+              'Your profile is not linked to a student record (student_id). Ask an admin to link your account so rewards can appear.';
+          _rows = [];
+        });
+      }
+      return;
+    }
+
+    if (!silent && mounted) setState(() => _loading = true);
+
+    try {
+      final data = await Supabase.instance.client
+          .from('rewards')
+          .select()
+          .eq('student_id', studentRecordId)
+          .order('created_at', ascending: false);
+
+      final list = (data as List<dynamic>? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      if (mounted) {
+        setState(() {
+          _rows = list;
+          _error = null;
+          _loading = false;
+          _lastLoadedAt = DateTime.now();
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  int _totalPoints() {
+    var sum = 0;
+    for (final r in _rows) {
+      final p = r['points'];
+      if (p is int) sum += p;
+      if (p is num) sum += p.toInt();
+    }
+    return sum;
+  }
+
+  String _timeLabel(String? iso) {
+    if (iso == null || iso.isEmpty) return '';
+    try {
+      final dt = DateTime.parse(iso).toLocal();
+      return '${dt.day}/${dt.month}/${dt.year}';
+    } catch (_) {
+      return iso;
+    }
+  }
+
+  String _updatedLabel() {
+    final t = _lastLoadedAt;
+    if (t == null) return '';
+    final diff = DateTime.now().difference(t);
+    if (diff.inSeconds < 60) return 'Updated just now';
+    if (diff.inMinutes < 60) return 'Updated ${diff.inMinutes}m ago';
+    return 'Updated ${diff.inHours}h ago';
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final total = _totalPoints();
+
     return Scaffold(
       backgroundColor: const Color(0xFFF5F5F5),
       appBar: AppBar(
@@ -19,327 +145,198 @@ class RewardsScreen extends StatelessWidget {
         elevation: 0,
         actions: [
           IconButton(
-            icon: const Icon(Icons.account_circle, color: Color(0xFF2196F3)),
-            onPressed: () {},
+            icon: const Icon(Icons.refresh, color: Color(0xFF2196F3)),
+            onPressed: () => _load(),
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Total Points Card
-            Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFFFFC107), Color(0xFFFFB300)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.amber.withOpacity(0.3),
-                    blurRadius: 20,
-                    offset: const Offset(0, 10),
-                  ),
+      body: RefreshIndicator(
+        onRefresh: () => _load(),
+        child: _loading
+            ? ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(24),
+                children: const [
+                  SizedBox(height: 120),
+                  Center(child: CircularProgressIndicator()),
                 ],
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Total Points',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
+              )
+            : _error != null && _rows.isEmpty
+                ? ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(24),
+                    children: [
+                      SizedBox(height: MediaQuery.sizeOf(context).height * 0.15),
+                      Text(_error!, textAlign: TextAlign.center),
+                    ],
+                  )
+                : ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      if (_lastLoadedAt != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            _updatedLabel(),
+                            style: const TextStyle(fontSize: 12, color: Color(0xFF999999)),
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          '150',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 48,
-                            fontWeight: FontWeight.bold,
+                      Container(
+                        padding: const EdgeInsets.all(24),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFF2196F3), Color(0xFF1976D2)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          borderRadius: BorderRadius.circular(16),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF2196F3).withOpacity(0.3),
+                              blurRadius: 15,
+                              offset: const Offset(0, 5),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          children: [
+                            const Text(
+                              'Total Points',
+                              style: TextStyle(
+                                color: Colors.white70,
+                                fontSize: 16,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '$total',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 48,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _rows.isEmpty ? 'No rewards yet' : '${_rows.length} reward(s)',
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      const Text(
+                        'Recent rewards',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF333333),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (_rows.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 24),
+                          child: Text(
+                            'When an admin approves your report and assigns points, they appear here.',
+                            style: TextStyle(color: Color(0xFF666666)),
+                          ),
+                        )
+                      else
+                        ..._rows.map((r) {
+                          final pts = r['points'];
+                          final desc = (r['description'] as String?)?.trim();
+                          final issuedBy = (r['issued_by'] as String?)?.trim();
+                          final created = r['created_at'] as String?;
+                          final line = (desc != null && desc.isNotEmpty) ? desc : 'Reward';
+                          final ptsStr = pts is int ? '$pts' : (pts is num ? '${pts.toInt()}' : '0');
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(12),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withOpacity(0.05),
+                                    blurRadius: 10,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 48,
+                                    height: 48,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF4CAF50).withOpacity(0.12),
+                                      borderRadius: BorderRadius.circular(24),
+                                    ),
+                                    child: const Icon(Icons.star, color: Color(0xFF4CAF50), size: 24),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          line,
+                                          style: const TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFF333333),
+                                          ),
+                                        ),
+                                        if (issuedBy != null && issuedBy.isNotEmpty) ...[
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            'Issued by $issuedBy',
+                                            style: const TextStyle(
+                                              fontSize: 13,
+                                              color: Color(0xFF666666),
+                                            ),
+                                          ),
+                                        ],
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          _timeLabel(created),
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            color: Color(0xFF999999),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Text(
+                                    '+$ptsStr',
+                                    style: const TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFF4CAF50),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }),
+                      if (_error != null && _rows.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 16),
+                          child: Text(
+                            _error!,
+                            style: const TextStyle(fontSize: 12, color: Color(0xFFB71C1C)),
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          '100 points to Silver Badge',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(4),
-                          child: LinearProgressIndicator(
-                            value: 0.6,
-                            backgroundColor: Colors.white.withOpacity(0.3),
-                            valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
-                            minHeight: 6,
-                          ),
-                        ),
-                      ],
-                    ),
+                    ],
                   ),
-                  const Icon(
-                    Icons.emoji_events,
-                    color: Colors.white,
-                    size: 80,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 32),
-            // Milestones Section
-            const Row(
-              children: [
-                Icon(Icons.star, color: Color(0xFF2196F3)),
-                SizedBox(width: 8),
-                Text(
-                  'Milestones',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF333333),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            GridView.count(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              crossAxisCount: 2,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              childAspectRatio: 1.2,
-              children: [
-                _buildMilestoneCard(
-                  icon: Icons.emoji_events,
-                  iconColor: const Color(0xFFFFC107),
-                  title: 'Bronze Badge',
-                  points: '100 points',
-                  isAchieved: true,
-                ),
-                _buildMilestoneCard(
-                  icon: Icons.emoji_events,
-                  iconColor: Colors.grey,
-                  title: 'Silver Badge',
-                  points: '250 points',
-                  isAchieved: false,
-                ),
-                _buildMilestoneCard(
-                  icon: Icons.emoji_events,
-                  iconColor: Colors.grey,
-                  title: 'Gold Badge',
-                  points: '500 points',
-                  isAchieved: false,
-                ),
-                _buildMilestoneCard(
-                  icon: Icons.emoji_events,
-                  iconColor: Colors.grey,
-                  title: 'Platinum Badge',
-                  points: '1000 points',
-                  isAchieved: false,
-                ),
-              ],
-            ),
-            const SizedBox(height: 32),
-            // Points History Section
-            const Row(
-              children: [
-                Icon(Icons.history, color: Color(0xFF2196F3)),
-                SizedBox(width: 8),
-                Text(
-                  'Points History',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF333333),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            _buildHistoryItem(
-              title: 'Littering violation approved',
-              date: 'Jan 11',
-              points: '+15',
-            ),
-            const SizedBox(height: 12),
-            _buildHistoryItem(
-              title: 'Smoking violation approved',
-              date: 'Jan 10',
-              points: '+20',
-            ),
-            const SizedBox(height: 12),
-            _buildHistoryItem(
-              title: 'Weekly bonus for active reporting',
-              date: 'Jan 9',
-              points: '+25',
-            ),
-            const SizedBox(height: 12),
-            _buildHistoryItem(
-              title: 'Parking violation approved',
-              date: 'Jan 8',
-              points: '+30',
-            ),
-            const SizedBox(height: 12),
-            _buildHistoryItem(
-              title: 'Major incident report approved',
-              date: 'Jan 6',
-              points: '+50',
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMilestoneCard({
-    required IconData icon,
-    required Color iconColor,
-    required String title,
-    required String points,
-    required bool isAchieved,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: isAchieved
-            ? Border.all(color: const Color(0xFFFFC107), width: 2)
-            : Border.all(color: const Color(0xFFE0E0E0), width: 1),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, color: iconColor, size: 40),
-          const SizedBox(height: 12),
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF333333),
-            ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 4),
-          Text(
-            points,
-            style: const TextStyle(
-              fontSize: 12,
-              color: Color(0xFF666666),
-            ),
-          ),
-          if (isAchieved) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: const Color(0xFF4CAF50),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Text(
-                'Achieved!',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHistoryItem({
-    required String title,
-    required String date,
-    required String points,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: const Color(0xFF4CAF50).withOpacity(0.1),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(
-              Icons.trending_up,
-              color: Color(0xFF4CAF50),
-              size: 20,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF333333),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  date,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xFF999999),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Text(
-            points,
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: Color(0xFF4CAF50),
-            ),
-          ),
-        ],
       ),
     );
   }

@@ -20,6 +20,8 @@ class StatusTag extends StatelessWidget {
       case 'rejected':
       case 'unpaid':
         return const Color(0xFFF44336);
+      case 'waived':
+        return const Color(0xFF9C27B0);
       default:
         return Colors.grey;
     }

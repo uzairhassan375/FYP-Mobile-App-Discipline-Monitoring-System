@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+/// Main shell navigation. Uses [NavigationBar] (Material 3) so labels like **Fines**
+/// always match code — avoids any stale `BottomNavigationBar` item cache from hot reload.
 class BottomNavBar extends StatelessWidget {
   final int currentIndex;
-  final Function(int) onTap;
+  final void Function(int) onTap;
 
   const BottomNavBar({
     super.key,
@@ -12,55 +14,43 @@ class BottomNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.1),
-            blurRadius: 10,
-            offset: const Offset(0, -2),
-          ),
-        ],
-      ),
-      child: BottomNavigationBar(
-        currentIndex: currentIndex,
-        onTap: onTap,
-        type: BottomNavigationBarType.fixed,
-        backgroundColor: Colors.white,
-        selectedItemColor: const Color(0xFF2196F3),
-        unselectedItemColor: Colors.grey,
-        selectedLabelStyle: const TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
+    return NavigationBar(
+      selectedIndex: currentIndex,
+      onDestinationSelected: onTap,
+      height: 72,
+      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+      destinations: [
+        NavigationDestination(
+          icon: const Icon(Icons.home_outlined),
+          selectedIcon: const Icon(Icons.home),
+          label: 'Home',
+          tooltip: 'Home',
         ),
-        unselectedLabelStyle: const TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.normal,
+        NavigationDestination(
+          icon: const Icon(Icons.report_outlined),
+          selectedIcon: const Icon(Icons.report),
+          label: 'Report',
+          tooltip: 'Submit report',
         ),
-        items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.home),
-            label: 'Home',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.report),
-            label: 'Report',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.notifications),
-            label: 'Alerts',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.card_giftcard),
-            label: 'Rewards',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.history),
-            label: 'History',
-          ),
-        ],
-      ),
+        NavigationDestination(
+          icon: const Icon(Icons.account_balance_wallet_outlined),
+          selectedIcon: const Icon(Icons.account_balance_wallet),
+          label: 'Fines',
+          tooltip: 'My fines',
+        ),
+        NavigationDestination(
+          icon: const Icon(Icons.card_giftcard_outlined),
+          selectedIcon: const Icon(Icons.card_giftcard),
+          label: 'Rewards',
+          tooltip: 'Rewards',
+        ),
+        NavigationDestination(
+          icon: const Icon(Icons.history),
+          selectedIcon: const Icon(Icons.history),
+          label: 'History',
+          tooltip: 'Report history',
+        ),
+      ],
     );
   }
 }

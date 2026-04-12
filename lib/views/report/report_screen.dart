@@ -1,9 +1,22 @@
+import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
-import '../../widgets/shared/custom_input_field.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../core/env.dart';
+import '../../core/student_session.dart';
+import '../../models/report_evidence.dart';
+import '../../services/manual_violation_service.dart';
 import '../../widgets/shared/custom_button.dart';
+import '../../widgets/shared/custom_input_field.dart';
+import 'widgets/short_video_record_page.dart';
+import 'widgets/still_photo_capture_page.dart';
 
 class ReportScreen extends StatefulWidget {
-  const ReportScreen({super.key});
+  const ReportScreen({super.key, this.onReportSubmitted});
+
+  /// When this screen is embedded in the home tab, call this after a successful submit
+  /// so the Home tab can refresh live stats (no route to pop).
+  final VoidCallback? onReportSubmitted;
 
   @override
   State<ReportScreen> createState() => _ReportScreenState();
@@ -11,7 +24,6 @@ class ReportScreen extends StatefulWidget {
 
 class _ReportScreenState extends State<ReportScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _categoryController = TextEditingController();
   final _descriptionController = TextEditingController();
   final _locationController = TextEditingController();
   final _studentNameController = TextEditingController();
@@ -20,25 +32,137 @@ class _ReportScreenState extends State<ReportScreen> {
 
   String? _selectedCategory;
   bool _showOptionalFields = false;
+  ReportEvidence? _evidence;
+  bool _submitting = false;
+
+  static const int _maxVideoSeconds = 10;
 
   final List<String> _categories = [
-    'Littering',
-    'Noise Disturbance',
-    'Smoking',
-    'Parking Violation',
-    'Vandalism',
+    'Gun detected',
+    'Knife detected',
+    'Improper uniform',
+    'Fighting',
     'Other',
   ];
 
   @override
   void dispose() {
-    _categoryController.dispose();
     _descriptionController.dispose();
     _locationController.dispose();
     _studentNameController.dispose();
     _sapIdController.dispose();
     _departmentController.dispose();
     super.dispose();
+  }
+
+  Future<void> _openVideoRecorder() async {
+    final clip = await Navigator.of(context).push<RecordedClip>(
+      MaterialPageRoute(
+        builder: (_) => const ShortVideoRecordPage(maxSeconds: _maxVideoSeconds),
+      ),
+    );
+    if (!mounted || clip == null) return;
+    setState(() => _evidence = ReportEvidence.video(clip.file, clip.durationSeconds));
+  }
+
+  Future<void> _openPhotoCapture() async {
+    final file = await Navigator.of(context).push<XFile?>(
+      MaterialPageRoute(
+        builder: (_) => const StillPhotoCapturePage(),
+      ),
+    );
+    if (!mounted || file == null) return;
+    setState(() => _evidence = ReportEvidence.image(file));
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    if (_evidence == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please record a short video or take a photo for evidence.'),
+        ),
+      );
+      return;
+    }
+
+    if (StudentSession.instance.user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('You must be signed in as a student to submit a report.')),
+      );
+      return;
+    }
+
+    if (!Env.hasSupabaseConfig) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Supabase is not configured in assets/env/flutter.env.')),
+      );
+      return;
+    }
+
+    setState(() => _submitting = true);
+    try {
+      final service = ManualViolationService(Supabase.instance.client);
+      await service.submit(
+        evidence: _evidence!,
+        category: _selectedCategory!,
+        description: _descriptionController.text.trim(),
+        location: _locationController.text.trim(),
+        subjectStudentName: _studentNameController.text.trim(),
+        subjectSapId: _sapIdController.text.trim(),
+        subjectDepartment: _departmentController.text.trim(),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Report submitted successfully.')),
+      );
+      _resetAfterSubmit();
+      if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop(true);
+      } else {
+        widget.onReportSubmitted?.call();
+      }
+    } on PostgrestException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } on StorageException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Submit failed: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  void _resetAfterSubmit() {
+    _descriptionController.clear();
+    _locationController.clear();
+    _studentNameController.clear();
+    _sapIdController.clear();
+    _departmentController.clear();
+    setState(() {
+      _selectedCategory = null;
+      _evidence = null;
+      _showOptionalFields = false;
+    });
+  }
+
+  String _evidenceSummary() {
+    final e = _evidence;
+    if (e == null) return 'No photo or video yet';
+    if (e.kind == ReportEvidenceKind.video) {
+      return 'Video ready (${e.durationSeconds}s)';
+    }
+    return 'Photo ready';
   }
 
   @override
@@ -65,9 +189,8 @@ class _ReportScreenState extends State<ReportScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Video Evidence Section
                 const Text(
-                  'Video Evidence (5-10 sec)',
+                  'Evidence (photo or video)',
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -75,85 +198,68 @@ class _ReportScreenState extends State<ReportScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                GestureDetector(
-                  onTap: () {
-                    // Handle video recording/upload
-                  },
-                  child: Container(
-                    height: 150,
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: const Color(0xFFE0E0E0),
-                        width: 2,
-                        style: BorderStyle.solid,
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFE0E0E0), width: 2),
+                  ),
+                  child: Column(
+                    children: [
+                      Icon(
+                        _evidence != null ? Icons.check_circle : Icons.photo_camera_outlined,
+                        size: 40,
+                        color: _evidence != null ? const Color(0xFF4CAF50) : const Color(0xFF999999),
                       ),
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(
-                          Icons.videocam,
-                          size: 48,
-                          color: Color(0xFF999999),
+                      const SizedBox(height: 8),
+                      Text(
+                        _evidenceSummary(),
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF333333),
                         ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Record or Upload Video',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF333333),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Record up to $_maxVideoSeconds seconds, or take one clear photo.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _submitting ? null : _openVideoRecorder,
+                              icon: const Icon(Icons.videocam),
+                              label: Text(_evidence?.kind == ReportEvidenceKind.video ? 'Record again' : 'Record video'),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                side: const BorderSide(color: Color(0xFF2196F3)),
+                              ),
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'MP4, MOV • Max 50MB • 5-10 seconds',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey[600],
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _submitting ? null : _openPhotoCapture,
+                              icon: const Icon(Icons.camera_alt),
+                              label: Text(_evidence?.kind == ReportEvidenceKind.image ? 'Retake photo' : 'Take photo'),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                side: const BorderSide(color: Color(0xFF2196F3)),
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () {
-                          // Handle record
-                        },
-                        icon: const Icon(Icons.camera_alt),
-                        label: const Text('Record'),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          side: const BorderSide(color: Color(0xFF2196F3)),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () {
-                          // Handle upload
-                        },
-                        icon: const Icon(Icons.upload),
-                        label: const Text('Upload'),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          side: const BorderSide(color: Color(0xFF2196F3)),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
                 const SizedBox(height: 24),
-                // Category Field
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -167,15 +273,13 @@ class _ReportScreenState extends State<ReportScreen> {
                             color: Color(0xFF333333),
                           ),
                         ),
-                        Text(
-                          ' *',
-                          style: TextStyle(color: Colors.red),
-                        ),
+                        Text(' *', style: TextStyle(color: Colors.red)),
                       ],
                     ),
                     const SizedBox(height: 8),
                     DropdownButtonFormField<String>(
-                      value: _selectedCategory,
+                      key: ValueKey(_selectedCategory),
+                      initialValue: _selectedCategory,
                       decoration: InputDecoration(
                         filled: true,
                         fillColor: Colors.white,
@@ -215,7 +319,6 @@ class _ReportScreenState extends State<ReportScreen> {
                   ],
                 ),
                 const SizedBox(height: 20),
-                // Description Field
                 CustomInputField(
                   label: 'Description',
                   placeholder: 'Describe what happened...',
@@ -232,7 +335,6 @@ class _ReportScreenState extends State<ReportScreen> {
                   },
                 ),
                 const SizedBox(height: 20),
-                // Location Field
                 CustomInputField(
                   label: 'Location',
                   placeholder: 'e.g., Building A, Room 101',
@@ -240,7 +342,6 @@ class _ReportScreenState extends State<ReportScreen> {
                   controller: _locationController,
                 ),
                 const SizedBox(height: 24),
-                // Student Details (Optional)
                 GestureDetector(
                   onTap: () {
                     setState(() {
@@ -292,18 +393,10 @@ class _ReportScreenState extends State<ReportScreen> {
                   ),
                 ],
                 const SizedBox(height: 32),
-                // Submit Button
                 CustomButton(
-                  text: 'Submit Report',
+                  text: _submitting ? 'Submitting…' : 'Submit Report',
                   icon: Icons.send,
-                  onPressed: () {
-                    if (_formKey.currentState!.validate()) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Report submitted successfully!')),
-                      );
-                      Navigator.pop(context);
-                    }
-                  },
+                  onPressed: _submitting ? null : _submit,
                 ),
                 const SizedBox(height: 20),
               ],

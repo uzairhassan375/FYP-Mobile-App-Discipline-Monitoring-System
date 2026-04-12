@@ -1,7 +1,12 @@
 import 'package:flutter/material.dart';
-import '../../widgets/shared/custom_input_field.dart';
-import '../../widgets/shared/custom_button.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../core/env.dart';
+import '../../core/student_session.dart';
 import '../../routes/app_routes.dart';
+import '../../services/student_auth_service.dart';
+import '../../widgets/shared/custom_button.dart';
+import '../../widgets/shared/custom_input_field.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -15,12 +20,70 @@ class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
+  bool _loading = false;
 
   @override
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
+  }
+
+  Future<void> _onSignIn() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    if (!Env.hasSupabaseConfig) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Supabase is not configured. Set SUPABASE_URL and SUPABASE_ANON_KEY in assets/env/flutter.env (anon key only).',
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _loading = true);
+    try {
+      final auth = StudentAuthService(Supabase.instance.client);
+      final user = await auth.signInStudent(
+        email: _emailController.text.trim(),
+        password: _passwordController.text,
+      );
+
+      if (!mounted) return;
+
+      if (user == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Invalid email or password, or this account is not a student.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      await StudentSession.instance.setUser(user);
+      if (!mounted) return;
+      Navigator.pushReplacementNamed(context, AppRoutes.home);
+    } on PostgrestException catch (e) {
+      if (!mounted) return;
+      final message = e.message.contains('student_login')
+          ? 'Login is not set up on the server. Run sql/student_login.sql in Supabase.'
+          : e.message;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Sign in failed: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
@@ -36,7 +99,6 @@ class _LoginScreenState extends State<LoginScreen> {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 const SizedBox(height: 60),
-                // App Icon
                 Container(
                   width: 80,
                   height: 80,
@@ -51,9 +113,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ),
                 const SizedBox(height: 20),
-                // App Title
                 const Text(
-                  'Discipline Monitor',
+                  'Hawk Eye',
                   style: TextStyle(
                     fontSize: 28,
                     fontWeight: FontWeight.bold,
@@ -62,14 +123,13 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'Report violations, earn rewards',
+                  'Student sign in',
                   style: TextStyle(
                     fontSize: 14,
                     color: Color(0xFF666666),
                   ),
                 ),
                 const SizedBox(height: 60),
-                // Email Field
                 CustomInputField(
                   label: 'Email Address',
                   placeholder: 'you@university.edu',
@@ -85,7 +145,6 @@ class _LoginScreenState extends State<LoginScreen> {
                   },
                 ),
                 const SizedBox(height: 20),
-                // Password Field
                 CustomInputField(
                   label: 'Password',
                   placeholder: 'Enter your password',
@@ -107,17 +166,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   },
                 ),
                 const SizedBox(height: 32),
-                // Sign In Button
                 CustomButton(
-                  text: 'Sign In',
-                  onPressed: () {
-                    if (_formKey.currentState!.validate()) {
-                      Navigator.pushReplacementNamed(context, AppRoutes.home);
-                    }
-                  },
+                  text: _loading ? 'Signing in…' : 'Sign In',
+                  onPressed: _loading ? null : _onSignIn,
                 ),
                 const SizedBox(height: 24),
-                // Sign Up Link
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [

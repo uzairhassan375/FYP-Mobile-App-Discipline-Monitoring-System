@@ -1,7 +1,24 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'core/env.dart';
+import 'core/student_session.dart';
 import 'routes/app_routes.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  await dotenv.load(fileName: 'assets/env/flutter.env');
+  await StudentSession.instance.restore();
+
+  if (Env.hasSupabaseConfig) {
+    await Supabase.initialize(
+      url: Env.supabaseUrl,
+      anonKey: Env.supabaseAnonKey,
+    );
+  }
+
   runApp(const DisciplineMonitorApp());
 }
 
@@ -11,7 +28,7 @@ class DisciplineMonitorApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Discipline Monitor',
+      title: 'Hawk Eye',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         primarySwatch: Colors.blue,
@@ -84,7 +101,8 @@ class DisciplineMonitorApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      initialRoute: AppRoutes.login,
+      // Root `/` is resolved in [AppRoutes.generateRoute] (web URL + mobile deep links).
+      initialRoute: AppRoutes.root,
       onGenerateRoute: AppRoutes.generateRoute,
     );
   }
