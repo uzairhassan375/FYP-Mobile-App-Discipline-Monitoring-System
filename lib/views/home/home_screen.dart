@@ -73,6 +73,7 @@ class HomeContentState extends State<HomeContent> {
   int _approved = 0;
   int _pending = 0;
   int _rewardPoints = 0;
+  double _totalFines = 0;
   List<Map<String, dynamic>> _recentReports = [];
   String? _statsError;
   bool _statsLoading = true;
@@ -105,6 +106,7 @@ class HomeContentState extends State<HomeContent> {
           _approved = 0;
           _pending = 0;
           _rewardPoints = 0;
+          _totalFines = 0;
           _recentReports = [];
         });
       }
@@ -136,6 +138,7 @@ class HomeContentState extends State<HomeContent> {
       }
 
       var rewardSum = 0;
+      var finesSum = 0.0;
       final sid = user.studentId?.trim();
       if (sid != null && sid.isNotEmpty) {
         final rewards = await Supabase.instance.client.from('rewards').select('points').eq('student_id', sid);
@@ -145,6 +148,14 @@ class HomeContentState extends State<HomeContent> {
           final p = m['points'];
           if (p is int) rewardSum += p;
           if (p is num) rewardSum += p.toInt();
+        }
+
+        final fines = await Supabase.instance.client.from('fines').select('amount').eq('student_id', sid);
+        final flist = fines as List<dynamic>? ?? [];
+        for (final row in flist) {
+          final m = row as Map<String, dynamic>;
+          final amount = m['amount'];
+          if (amount is num) finesSum += amount.toDouble();
         }
       }
 
@@ -156,6 +167,7 @@ class HomeContentState extends State<HomeContent> {
           _approved = approved;
           _pending = pending;
           _rewardPoints = rewardSum;
+          _totalFines = finesSum;
           _statsError = null;
         });
       }
@@ -168,6 +180,8 @@ class HomeContentState extends State<HomeContent> {
       }
     }
   }
+
+  String _finesLabel() => 'Rs. ${_totalFines.toStringAsFixed(0)}';
 
   String _relativeTime(String? iso) {
     if (iso == null || iso.isEmpty) return '';
@@ -233,14 +247,6 @@ class HomeContentState extends State<HomeContent> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
-                            'Welcome back,',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
                           Text(
                             StudentSession.instance.user?.name ??
                                 StudentSession.instance.user?.email.split('@').first ??
@@ -255,15 +261,8 @@ class HomeContentState extends State<HomeContent> {
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Fines',
-                      icon: const Icon(Icons.account_balance_wallet_outlined, color: Colors.white, size: 26),
-                      onPressed: () {
-                        Navigator.pushNamed(context, AppRoutes.fines);
-                      },
-                    ),
-                    IconButton(
                       tooltip: 'Sign out',
-                      icon: const Icon(Icons.logout, color: Colors.white, size: 26),
+                      icon: const Icon(Icons.power_settings_new_rounded, color: Colors.white, size: 26),
                       onPressed: () async {
                         await StudentSession.instance.clear();
                         if (!context.mounted) return;
@@ -279,7 +278,7 @@ class HomeContentState extends State<HomeContent> {
                 const SizedBox(height: 16),
                 Row(
                   children: [
-                    const Icon(Icons.card_giftcard, color: Colors.white, size: 20),
+                    const Icon(Icons.card_giftcard, color: Colors.white, size: 18),
                     const SizedBox(width: 8),
                     Text(
                       StudentSession.instance.user?.studentId == null ||
@@ -288,7 +287,18 @@ class HomeContentState extends State<HomeContent> {
                           : '$_rewardPoints Points',
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 16,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    const Icon(Icons.account_balance_wallet_outlined, color: Colors.white, size: 18),
+                    const SizedBox(width: 8),
+                    Text(
+                      _finesLabel(),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -327,7 +337,7 @@ class HomeContentState extends State<HomeContent> {
                       Row(
                         children: [
                           StatCard(
-                            title: 'Total Reports',
+                            title: 'Total',
                             value: '$_totalReports',
                             icon: Icons.description,
                             iconColor: const Color(0xFF2196F3),

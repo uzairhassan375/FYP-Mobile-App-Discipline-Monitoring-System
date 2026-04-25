@@ -4,6 +4,7 @@ import '../core/student_session.dart';
 import '../views/login/login_screen.dart';
 import '../views/signup/signup_screen.dart';
 import '../views/home/home_screen.dart';
+import '../views/splash/first_time_splash_screen.dart';
 import '../views/report/report_screen.dart';
 import '../views/rewards/rewards_screen.dart';
 import '../views/history/history_screen.dart';
@@ -13,6 +14,7 @@ class AppRoutes {
   static const String login = '/login';
   static const String signup = '/signup';
   static const String home = '/home';
+  static const String onboarding = '/onboarding';
   static const String report = '/report';
   static const String rewards = '/rewards';
   static const String history = '/history';
@@ -26,8 +28,12 @@ class AppRoutes {
     if (name == null || name.isEmpty || name == root) {
       return MaterialPageRoute<void>(
         settings: settings,
-        builder: (_) =>
-            StudentSession.instance.isSignedIn ? const HomeScreen() : const LoginScreen(),
+        builder: (_) {
+          if (!StudentSession.instance.hasSeenOnboarding) {
+            return const FirstTimeSplashScreen();
+          }
+          return StudentSession.instance.isSignedIn ? const HomeScreen() : const LoginScreen();
+        },
       );
     }
 
@@ -38,6 +44,8 @@ class AppRoutes {
         return MaterialPageRoute(builder: (_) => const SignupScreen());
       case home:
         return MaterialPageRoute(builder: (_) => const HomeScreen());
+      case onboarding:
+        return MaterialPageRoute(builder: (_) => const FirstTimeSplashScreen());
       case report:
         return MaterialPageRoute(builder: (_) => const ReportScreen());
       case rewards:

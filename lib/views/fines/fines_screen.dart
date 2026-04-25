@@ -605,13 +605,6 @@ class _FinesScreenState extends State<FinesScreen> {
               height: 1.4,
             ),
           ),
-          if (fine['violation_id'] != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              'Linked violation ID: ${fine['violation_id']}',
-              style: const TextStyle(fontSize: 11, color: Color(0xFF999999)),
-            ),
-          ],
           if (fine['manual_violation_id'] != null) ...[
             const SizedBox(height: 4),
             Text(

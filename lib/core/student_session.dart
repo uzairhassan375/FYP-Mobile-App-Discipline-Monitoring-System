@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/student_user.dart';
 
 const _prefsKey = 'hawk_eye_student_user';
+const _prefsOnboardingKey = 'hawk_eye_seen_onboarding';
 
 class StudentSession {
   StudentSession._();
@@ -12,13 +13,16 @@ class StudentSession {
   static final StudentSession instance = StudentSession._();
 
   StudentUser? _user;
+  bool _hasSeenOnboarding = false;
 
   StudentUser? get user => _user;
+  bool get hasSeenOnboarding => _hasSeenOnboarding;
 
   bool get isSignedIn => _user != null;
 
   Future<void> restore() async {
     final prefs = await SharedPreferences.getInstance();
+    _hasSeenOnboarding = prefs.getBool(_prefsOnboardingKey) ?? false;
     final raw = prefs.getString(_prefsKey);
     if (raw == null || raw.isEmpty) return;
     try {
@@ -39,5 +43,11 @@ class StudentSession {
     _user = null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_prefsKey);
+  }
+
+  Future<void> markOnboardingSeen() async {
+    _hasSeenOnboarding = true;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefsOnboardingKey, true);
   }
 }
